@@ -51,7 +51,7 @@ function freshCompany(career) {
 }
 function freshCareer() {
   return {
-    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, clearBase: 0,
+    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, clearBase: 0, tracked: [], dailyDay: '',
     skills: { sql: 0, clean: 0, cicd: 0, nego: 0, lead: 0, typist: 0, network: 0 },
     stats: { keys: 0, linesTyped: 0, questsDone: 0, questsFailed: 0, bugsFixed: 0, refactors: 0, incidentsOk: 0, releases: 0, jobs: 0, playTime: 0, upgrades: 0, earned: 0, fridayOk: 0, nextGenDone: 0, bossDone: 0, challengeWords: 0, filesDone: 0, gradeS: 0, maxCombo: 0, founded: 0, bankrupts: 0, bestValue: 0 },
   };
@@ -222,6 +222,18 @@ function rollDeploy() {
   const p = clamp(Math.round((0.3 + Math.random() * 0.6 + deployBonus()) * 20) / 20, 0.3, 0.95);
   return { p, reward: incomeRef() * 60 / p, rep: p < 0.5 ? 2 : 1 };
 }
+// 플레이 통계: 토스 미니앱에서만 이벤트를 남김 (어디서 그만두는지 보려고)
+function track(name, p) {
+  const TB = window.TossBridge;
+  if (!TB || !TB.log) return;
+  try { TB.log(name, Object.assign({ play_min: Math.floor(runPlayTime() / 60), title: titleOf(), ng: state.career.ng || 0 }, p || {})); } catch (e) {}
+}
+function trackOnce(name, p) {
+  const t = Array.isArray(state.career.tracked) ? state.career.tracked : (state.career.tracked = []);
+  if (t.includes(name)) return;
+  t.push(name);
+  track(name, p);
+}
 // 회차 보너스: 엔딩 후 다시 시작할 때마다 수입 +30%
 function ngMult() { return 1 + 0.3 * (state.career.ng || 0); }
 function endingDone() { return state.career.cto || state.career.ipo; }
@@ -231,14 +243,21 @@ function newGamePlus() {
   const settings = state.settings;
   state = defaultState();
   state.settings = settings;
-  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, clearBase: c.stats.playTime });
+  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
   startFile();
   renderAllCode();
   lastSideHtml = '';
   save();
-  askCompany('first', () => toast((ng + 1) + '회차 시작! 회차 보너스 수입 x' + ngMult().toFixed(1) + ', 경력 포인트 ' + (2 * ng) + '개로 시작'));
+  track('ng_start', { ng });
+  askCompany('first', () => {
+    toast((ng + 1) + '회차 시작! 수입 x' + ngMult().toFixed(1) + ', 경력 포인트 ' + (2 * ng) + '개, 프리즘 기술 스택 1장');
+    // 회차 보상: 시작하자마자 프리즘 기술 스택 1장 선택
+    const ids = [];
+    for (let i = 0; i < 3; i++) { const pool = augPool('p', ids); if (pool.length) ids.push(pick(pool).id); }
+    if (ids.length) { state.aug.offer = { tier: 'p', ids }; state.aug.pending++; setTimeout(openAugment, 600); }
+  });
 }
-function ngChoice() { return { label: (state.career.ng + 2) + '회차 시작 (수입 x' + (1 + 0.3 * (state.career.ng + 1)).toFixed(1) + ', 경력 포인트 ' + (2 * (state.career.ng + 1)) + '개, 업적 유지)', alt: true, act: newGamePlus }; }
+function ngChoice() { return { label: (state.career.ng + 2) + '회차 시작 (수입 x' + (1 + 0.3 * (state.career.ng + 1)).toFixed(1) + ', 경력 포인트 ' + (2 * (state.career.ng + 1)) + '개, 프리즘 스택 1장)', alt: true, act: newGamePlus }; }
 
 function careerMult() {
   const c = state.career;
@@ -434,6 +453,7 @@ function buy(id) {
   } while (buyMax && bought < 1000);
   if (hidden > 0) enqueue([L.cm('... ' + u.name + ' ' + hidden + '건 더 추가')]);
   if (bought > 0) {
+    trackOnce('first_upgrade', { id: u.id });
     const before = tierIdx(u, state.lv[u.id] - bought), after = tierIdx(u, state.lv[u.id]);
     if (after > before) {
       const name = u.tiers[after];
@@ -685,6 +705,7 @@ function typeOnce(follow) {
 
 function hack() {
   S().keys++;
+  if (tapHint) { tapHint.remove(); tapHint = null; trackOnce('first_type'); }
   const now = performance.now();
   lastKeyAt = now;
   playClick();
@@ -887,7 +908,19 @@ function genQuest() {
   if (req.earn) req.earn = Math.ceil(req.earn);
   return { id: ++state.quests.seq, kind: k.id, client: pick(CLIENTS), title: pick(k.titles), req, time: k.time, rewardSec: k.rewardSec, repGain: k.repGain };
 }
-function kindOf(q) { return KINDS.find(k => k.id === q.kind); }
+function kindOf(q) { return q.kind === 'daily' ? DAILY_KIND : KINDS.find(k => k.id === q.kind); }
+function todayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+// 오늘의 이슈가 아직 안 왔으면 의뢰 목록 맨 앞에 넣음
+function checkDaily() {
+  const Q = state.quests, day = todayKey();
+  Q.offers = Q.offers.filter(q => !q.daily || q.day === day);
+  if (state.career.dailyDay === day || Q.offers.concat(Q.active).some(q => q.daily)) return;
+  const d = DAILY[new Date().getDay()];
+  const req = d.gen(Math.max(incomeRef(), 1));
+  if (req.earn) req.earn = Math.ceil(req.earn);
+  Q.offers.unshift({ id: ++Q.seq, kind: 'daily', daily: true, day, client: d.client, title: d.title, req, time: DAILY_KIND.time, rewardSec: DAILY_KIND.rewardSec, repGain: DAILY_KIND.repGain });
+  if (state.time > 5) toast('오늘의 이슈 도착! ' + d.client + ' "' + d.title + '" 보상 2배');
+}
 function reqProgress(q, key) {
   if (key === 'grade') return liveGrade() >= q.req.grade ? 1 : 0;
   return Math.max(0, S()[REQ_STAT[key]] - q.snap[key]);
@@ -924,6 +957,7 @@ function completeQuest(q, rush) {
   addRep(rg);
   if (rush) addDebt(25);
   S().questsDone++;
+  if (q.daily) { state.career.dailyDay = q.day; track('daily_done'); }
   if (q.kind === 'next') S().nextGenDone++;
   if (q.kind === 'boss') S().bossDone++;
   state.quests.active = state.quests.active.filter(x => x !== q);
@@ -943,6 +977,7 @@ function tickQuests() {
       const loss = Math.ceil(q.repGain / 2);
       addRep(-loss);
       S().questsFailed++;
+      if (q.daily) state.career.dailyDay = q.day;
       Q.active = Q.active.filter(x => x !== q);
       toast('마감 초과: ' + q.client + ' "' + q.title + '" 평판 -' + loss);
       continue;
@@ -953,7 +988,8 @@ function tickQuests() {
       toast(q.client + ': "이거 좀 바꿔주세요~" 코드 작성 목표 +10줄');
     }
   }
-  if (Q.offers.length < OFFER_SLOTS && state.time >= Q.nextOfferAt) {
+  checkDaily();
+  if (Q.offers.filter(q => !q.daily).length < OFFER_SLOTS && state.time >= Q.nextOfferAt) {
     Q.offers.push(genQuest());
     Q.nextOfferAt = state.time + (Q.offers.length < 2 ? 3 : 15) * (hasCrew('choi') ? 0.5 : 1);
   }
@@ -997,6 +1033,7 @@ function release() {
   if (!canRelease()) return;
   const g = releaseGain();
   const v = state.version;
+  track('release', { ver: v });
   Object.assign(state, freshRun());
   state.version = v + 1;
   state.releaseMult = g;
@@ -1028,6 +1065,7 @@ function jobChange(carry) {
     return;
   }
   const gain = jobGain();
+  track('job_change', { jobs: S().jobs + 1 });
   const c = state.career;
   c.points += gain;
   c.level++;
@@ -1067,8 +1105,10 @@ function promote() {
   if (e.title === 'CTO') {
     c.cto = true;
     submitClearTime();
-    openModal({ title: 'CTO 취임! 기술 총괄이 되었습니다', desc: endingStats() + '<br>안정적인 길 끝에 회사의 기술을 책임지는 자리에 올랐습니다. 계속 플레이하며 더 큰 숫자에 도전하세요.', choices: [{ label: '엔딩 카드 만들기', act: () => showCard('CTO 엔딩') }, ...rankingChoice(), { label: 'CTO로 계속 플레이', alt: true }, ngChoice()] });
+    track('ending', { kind: 'cto' });
+    openModal({ title: 'CTO 취임! 기술 총괄이 되었습니다', desc: endingStats() + '<br>안정적인 길 끝에 회사의 기술을 책임지는 자리에 올랐습니다. 계속 플레이하며 더 큰 숫자에 도전하세요.', choices: [...rankingChoice(), { label: '엔딩 카드 만들기', act: () => showCard('CTO 엔딩') }, { label: 'CTO로 계속 플레이', alt: true }, ngChoice()] });
   } else {
+    track('promote', { to: e.title });
     toast(e.title + ' 승진! 경력 포인트 +2, 수입 x' + careerMult().toFixed(1));
   }
 }
@@ -1080,6 +1120,7 @@ function found() {
   c.route = 'ceo';
   c.ipo = false;
   c.stats.founded++;
+  track('found');
   resetCompany();
   state.value = 1e5;
   askCompany('found', () => openModal({
@@ -1096,6 +1137,7 @@ function goBankrupt() {
   c.route = null;
   c.level = 5;
   c.stats.bankrupts++;
+  track('bankrupt');
   const old = companyName();
   resetCompany();
   openModal({ title: '폐업했습니다', desc: old + '이(가) 운영자금이 바닥나 문을 닫았습니다. 경력 포인트 ' + lost + '을 잃었습니다.<br>다른 회사에 부장으로 재취업합니다. 다시 이사 승진이나 재창업에 도전하세요.', choices: [{ label: '재취업하기', act: () => askCompany('job') }] });
@@ -1106,7 +1148,8 @@ function checkIpo() {
   if (c.route !== 'ceo' || c.ipo || state.runBest < IPO_VALUE) return;
   c.ipo = true;
   submitClearTime();
-  openModal({ title: '상장(IPO) 성공!', desc: endingStats() + '<br>회사가 상장했습니다! 이제 시장 리스크와 운영비 걱정 없이 수입 x10이 영구 적용됩니다.', choices: [{ label: '엔딩 카드 만들기', act: () => showCard('상장 엔딩') }, ...rankingChoice(), { label: '대표로 계속 플레이', alt: true }, ngChoice()] });
+  track('ending', { kind: 'ipo' });
+  openModal({ title: '상장(IPO) 성공!', desc: endingStats() + '<br>회사가 상장했습니다! 이제 시장 리스크와 운영비 걱정 없이 수입 x10이 영구 적용됩니다.', choices: [...rankingChoice(), { label: '엔딩 카드 만들기', act: () => showCard('상장 엔딩') }, { label: '대표로 계속 플레이', alt: true }, ngChoice()] });
 }
 
 function endingStats() {
@@ -1505,6 +1548,37 @@ $('modalBox').addEventListener('click', e => {
   if (b) closeModal(+b.dataset.choice);
 });
 
+// 처음 시작: 이름과 캐릭터만 한 번에 묻고, 회사 이름은 자동으로 정함 (설정에서 바꿀 수 있음)
+function askStart() {
+  trackOnce('game_start');
+  const go = g => v => {
+    setName(v, false);
+    state.career.gender = g; lastDeskKey = ''; lastSideHtml = '';
+    if (!state.company) setCompany(randomCompany());
+    trackOnce('onboarding_done');
+    showTapHint();
+    toast(companyName() + '에 입사했습니다! 회사 이름은 설정에서 바꿀 수 있어요');
+  };
+  openModal({
+    title: '반갑습니다, 신입 개발자님!',
+    desc: '신입으로 입사해 CTO나 대표까지 올라가 보세요.<br>이름을 적고 캐릭터를 고르면 바로 시작합니다.',
+    input: '이름 (비워두면 개발자)',
+    choices: [{ label: '남자로 시작', act: go('m') }, { label: '여자로 시작', act: go('f') }],
+  });
+}
+let tapHint = null;
+function showTapHint() {
+  if (tapHint || S().keys > 0) return;
+  tapHint = document.createElement('div');
+  tapHint.className = 'tap-hint';
+  tapHint.innerHTML = MOBILE_MQ.matches ? '<b>화면을 톡톡!</b><span>두드릴 때마다 코드가 쳐지고 돈이 들어와요</span>' : '<b>아무 키나 눌러보세요!</b><span>누를 때마다 코드가 쳐지고 돈이 들어와요</span>';
+  document.querySelector('.workspace').appendChild(tapHint);
+}
+// 첫 업그레이드를 살 수 있게 되면 업그레이드 버튼을 반짝이게
+function firstBuyReady() {
+  if ((state.career.tracked || []).includes('first_upgrade') || S().upgrades > 0) return false;
+  return UPGRADES.some(u => !u.hidden && state.lv[u.id] === 0 && state.runBest >= u.unlock && state.value >= cost(u));
+}
 function askName(first) {
   openModal({
     title: first ? '반갑습니다, 신입 개발자님!' : '이름 바꾸기',
@@ -1651,11 +1725,12 @@ function sideUpg() {
   let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button></div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';
   h = augPanel() + h;
+  const nudge = firstBuyReady();
   for (const u of UPGRADES) {
     if (u.hidden) continue;
     const locked = state.runBest < u.unlock;
     const c = cost(u);
-    const cls = locked ? 'locked' : (state.value < c || freeze ? 'disabled' : '');
+    const cls = locked ? 'locked' : (state.value < c || freeze ? 'disabled' : (nudge && state.lv[u.id] === 0 ? 'nudge' : ''));
     h += '<div class="upg ' + cls + '" data-act="buy:' + u.id + '"><div><div class="upg-name">' + u.name + (locked ? '' : '<span class="upg-lv">Lv.' + state.lv[u.id] + '</span><span class="upg-tier">' + tierName(u, state.lv[u.id]) + '</span>') + q(u.gloss) + '</div>' +
       '<div class="upg-desc">' + (locked ? '잠겨 있는 업그레이드' : upgDesc(u)) + '</div></div><div class="upg-cost">' + (locked ? '' : won(c)) + '</div>' + (locked ? lockTag('서비스 가치 ' + won(u.unlock) + ' 필요') : '') + '</div>';
   }
@@ -2254,7 +2329,8 @@ async function makeCard(ending) {
   const done = ending !== '진행 중';
   px(14, 134, 164, 22, done ? gold : '#3a3a3a');
   px(16, 136, 160, 18, done ? '#3a3320' : '#2d2d2d');
-  text(done ? ending + ' 달성!' : '진행 중인 기록', 96, 140, 11, done ? gold : '#c8c8c8', true, 'center');
+  const rt0 = runPlayTime();
+  text(done ? ending + ' ' + Math.floor(rt0 / 3600) + '시간 ' + Math.floor(rt0 % 3600 / 60) + '분 컷!' : '진행 중인 기록', 96, 140, 11, done ? gold : '#c8c8c8', true, 'center');
   text(devName() + '  ' + titleOf(), 16, 164, 11, strong, true);
   text(companyName() + (state.career.ng ? '  ' + (state.career.ng + 1) + '회차' : ''), 16, 180, 8, muted);
   // 오른쪽: 기록
@@ -2296,11 +2372,11 @@ async function showCard(ending) {
     : () => { const a = document.createElement('a'); a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); };
   const choices = [{ label: '이미지 저장', keep: true, act: save }];
   if (TB) {
-    choices.push({ label: '친구에게 공유하기', keep: true, act: async () => { const link = await TB.link(); TB.share({ message: '개발자 키우기 ' + ending + '! ' + shareSummary() + (link ? '\n' + link : '') }).catch(() => {}); } });
+    choices.push({ label: '친구에게 공유하기', keep: true, act: async () => { const link = await TB.link(); track('card_share', { ending }); TB.share({ message: '개발자 키우기 ' + (ending === '진행 중' ? '진행 중! ' + shareSummary() : clearBrag(ending)) + (link ? '\n' + link : '') }).catch(() => {}); } });
   } else if (navigator.canShare) {
     choices.push({ label: '공유하기', keep: true, act: () => cv.toBlob(b => {
       const file = new File([b], fname, { type: 'image/png' });
-      if (navigator.canShare({ files: [file] })) navigator.share({ files: [file], text: '개발자 키우기 ' + ending + '! ' + location.href }).catch(() => {});
+      if (navigator.canShare({ files: [file] })) navigator.share({ files: [file], text: '개발자 키우기 ' + (ending === '진행 중' ? '기록!' : clearBrag(ending)) + ' ' + location.href }).catch(() => {});
       else save();
     }) });
   }
@@ -2316,12 +2392,13 @@ function submitClearTime() {
   if (!TB) return;
   TB.submitScore((runPlayTime() / 60).toFixed(1)).then(r => { if (r && r.statusCode === 'SUCCESS') toast('랭킹에 클리어 기록을 올렸어요'); });
 }
-function rankingChoice() { return window.TossBridge ? [{ label: '랭킹 보기', keep: true, act: () => window.TossBridge.openRanking() }] : []; }
+function rankingChoice() { return window.TossBridge ? [{ label: '내 순위 확인하기', keep: true, act: () => window.TossBridge.openRanking() }] : []; }
 // 문의 메일: 제목과 함께 문제를 찾는 데 필요한 게임 정보를 미리 채움
 function contactMailto() {
   const info = ['', '', '----- 아래 정보는 문제 확인에 쓰여요 -----', '게임 버전: v' + state.version + '.0, 밸런스 ' + BALANCE_VER, '직급: ' + titleOf() + (state.career.ng ? ', ' + (state.career.ng + 1) + '회차' : ''), '환경: ' + (window.TossBridge ? '토스 미니앱' : '웹') + ', ' + navigator.userAgent];
   return 'mailto:' + CONTACT_EMAIL + '?subject=' + encodeURIComponent('[개발자 키우기] 문의') + '&body=' + encodeURIComponent('문의 내용을 적어주세요.' + info.join('\n'));
 }
+function clearBrag(ending) { const rt = runPlayTime(); return '나는 ' + Math.floor(rt / 3600) + '시간 ' + Math.floor(rt % 3600 / 60) + '분 만에 ' + ending + '! 너는 몇 시간 걸릴까?'; }
 function shareSummary() { const st = S(); return titleOf() + ', 코드 ' + fmtInt(st.linesTyped) + '줄, 최고 콤보 ' + fmtInt(st.maxCombo); }
 function share() {
   const TB = window.TossBridge;
@@ -2387,6 +2464,11 @@ $('explorer').addEventListener('click', e => {
 const MOBILE_MQ = window.matchMedia ? matchMedia('(max-width: 700px)') : { matches: false, addEventListener() {} };
 const MORE_TABS = ['shop', 'career', 'gloss', 'ach', 'set'];
 let mview = 'code';
+function renderNudge() {
+  const on = firstBuyReady();
+  const b = document.querySelector('#mnav [data-m="upg"]');
+  if (b) b.classList.toggle('nudge', on && mview !== 'upg');
+}
 function setMobileView(v) {
   mview = v;
   if (v === 'upg' || v === 'quest' || v === 'team') tab = v;
@@ -2674,7 +2756,7 @@ function loop(now) {
   renderTop();
   renderChallenge();
   sideAcc += dt;
-  if (sideAcc >= 0.1) { sideAcc = 0; renderSide(); renderStatus(); renderBuffs(); renderExplorer(); renderDesk(); }
+  if (sideAcc >= 0.1) { sideAcc = 0; renderSide(); renderStatus(); renderBuffs(); renderExplorer(); renderDesk(); renderNudge(); }
   requestAnimationFrame(loop);
 }
 
@@ -2683,7 +2765,7 @@ applyTheme();
 renderAllCode();
 $('code').scrollTop = $('code').scrollHeight;
 setInterval(save, 5000);
-if (!state.career.name) askName(true);
+if (!state.career.name) askStart();
 else if (!state.company) askCompany('first');
 else if (!state.career.gender) askGender(false);
 requestAnimationFrame(loop);

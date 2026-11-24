@@ -388,3 +388,16 @@ html.in-toss .mnav { padding-bottom: max(var(--sab, 0px), env(safe-area-inset-bo
 .rt-mark span { font-size: 11px; margin-top: 4px; }
 .rt-info { word-break: break-all; }
 .rt-name { font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+
+/* 첫 시작 안내: 첫 타이핑 전까지 코드 영역 가운데에 표시 */
+.workspace { position: relative; }
+.tap-hint { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; text-align: center; padding: 14px 18px; border-radius: 10px; background: rgba(0, 122, 204, .92); color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); animation: hintPulse 1.2s ease-in-out infinite; white-space: nowrap; }
+.tap-hint b { display: block; font-size: 17px; margin-bottom: 4px; }
+.tap-hint span { font-size: 12px; opacity: .9; }
+@keyframes hintPulse { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -50%) scale(1.06); } }
+/* 첫 업그레이드를 살 수 있을 때 반짝임 */
+.upg.nudge, .mnav button.nudge { animation: nudgeGlow 1s ease-in-out infinite; }
+.upg.nudge { border-color: var(--accent); }
+@keyframes nudgeGlow { 0%, 100% { box-shadow: 0 0 0 0 rgba(0, 122, 204, 0); } 50% { box-shadow: 0 0 0 3px rgba(0, 122, 204, .55); } }
+/* 오늘의 이슈 의뢰 */
+.k-daily { background: #ffd54f; }

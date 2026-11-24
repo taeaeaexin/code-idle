@@ -1170,3 +1170,15 @@ const GLOSSARY = [
 
 // 게임 등급 (IARC 발급, 한국 기준 전체이용가)
 const RATING = { label: 'IARC 3+ (전체이용가)', id: '469dd73b-ee0a-82b2-8830-3fc7ca0718aa', date: '2026.11.21', company: '차곡 스튜디오' };
+
+// 오늘의 이슈: 하루에 한 번(요일마다 다름) 들어오는 특수 의뢰. 보상 2배, 하루 한 번만
+const DAILY_KIND = { id: 'daily', name: '오늘의 이슈', time: 300, rewardSec: 600, repGain: 6, spawn: 0 };
+const DAILY = [
+  { client: '꼬박꼬박은행', title: '일요일 밤 서버 점검 대타', gen: r => ({ upgrades: 3, earn: r * 60 }) },
+  { client: '말랑병원', title: '월요병 긴급 장애 대응', gen: () => ({ bugs: 3, lines: 10 }) },
+  { client: '든든보험', title: '고객사 정기 점검 지원', gen: () => ({ lines: 20, upgrades: 2 }) },
+  { client: '빨리빨리물류', title: '주간 보고 자동화', gen: () => ({ lines: 30 }) },
+  { client: '쑥쑥대학병원', title: '느린 화면 성능 개선', gen: () => ({ refactor: 1, grade: 3 }) },
+  { client: '두근시청', title: '금요일 오후 6시 배포 요청', gen: r => ({ earn: r * 90, bugs: 2 }) },
+  { client: '반짝대학교', title: '주말 당직 긴급 수정', gen: () => ({ lines: 25, bugs: 2 }) },
+];

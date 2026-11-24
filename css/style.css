@@ -378,3 +378,13 @@ html.in-toss .mnav { padding-bottom: max(var(--sab, 0px), env(safe-area-inset-bo
   html.in-toss .top h1 .title-chip { white-space: nowrap; }
   html.in-toss #companyChip { display: none; }
 }
+
+/* 토스 시작 화면 등급 표시 */
+.rating-splash { position: fixed; inset: 0; z-index: 9999; background: #0d1117; display: flex; align-items: center; justify-content: center; padding: 24px; transition: opacity .4s; }
+.rating-splash.out { opacity: 0; pointer-events: none; }
+.rt-box { display: flex; align-items: center; gap: 16px; color: #e6edf3; font-size: 13px; line-height: 1.6; }
+.rt-mark { flex: none; width: 76px; height: 76px; border-radius: 50%; background: #2ea043; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 3px solid #fff; }
+.rt-mark b { font-size: 24px; line-height: 1; }
+.rt-mark span { font-size: 11px; margin-top: 4px; }
+.rt-info { word-break: break-all; }
+.rt-name { font-size: 16px; font-weight: 700; margin-bottom: 2px; }

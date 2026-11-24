@@ -2688,5 +2688,14 @@ else if (!state.company) askCompany('first');
 else if (!state.career.gender) askGender(false);
 requestAnimationFrame(loop);
 
+// 토스 미니앱: 시작할 때 게임 등급(IARC, 전체이용가)을 3초간 보여줌 (앱인토스 필수)
+if (window.TossBridge) {
+  const rt = document.createElement('div');
+  rt.className = 'rating-splash';
+  rt.innerHTML = '<div class="rt-box"><div class="rt-mark"><b>ALL</b><span>전체이용가</span></div><div class="rt-info"><div class="rt-name">개발자 키우기</div><div>' + RATING.label + '</div><div>등급분류번호 ' + RATING.id + '</div><div>등급분류일자 ' + RATING.date + '</div><div>제작 배급 ' + RATING.company + '</div></div></div>';
+  document.body.appendChild(rt);
+  setTimeout(() => { rt.classList.add('out'); setTimeout(() => rt.remove(), 400); }, 3000);
+}
+
 // 앱(PWA)으로 설치해서 오프라인에서도 실행되게. 토스 미니앱 안에서는 쓰지 않음
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.TossBridge) navigator.serviceWorker.register('sw.js').catch(() => {});

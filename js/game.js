@@ -62,7 +62,7 @@ function freshCompany(career) {
 }
 function freshCareer() {
   return {
-    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, lvBest: {}, bot: true, clearBase: 0, tracked: [], dailyDay: '',
+    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, lvBest: {}, bot: true, botUntil: 0, adDay: '', adRerolls: 0, clearBase: 0, tracked: [], dailyDay: '',
     skills: { sql: 0, clean: 0, cicd: 0, nego: 0, lead: 0, typist: 0, network: 0 },
     stats: { keys: 0, linesTyped: 0, questsDone: 0, questsFailed: 0, bugsFixed: 0, refactors: 0, incidentsOk: 0, releases: 0, jobs: 0, playTime: 0, upgrades: 0, earned: 0, fridayOk: 0, nextGenDone: 0, bossDone: 0, challengeWords: 0, filesDone: 0, gradeS: 0, maxCombo: 0, founded: 0, bankrupts: 0, bestValue: 0 },
   };
@@ -72,7 +72,7 @@ function defaultState() {
   const s = Object.assign(freshRun(), freshCompany(c), {
     career: c, settings: { sound: 'off', theme: (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark' }, balanceVer: BALANCE_VER, balancePatch: BALANCE_PATCH, time: 0, lastSave: Date.now(), buffs: [],
     nextEventAt: 150, nextChallengeAt: 60, challenge: null, timers: { logFix: 0, gemFix: 0, market: 0 },
-    inv: { glass: 0 }, itemCd: {},
+    inv: { glass: 0 }, itemCd: {}, adCd: {},
   });
   return s;
 }
@@ -254,7 +254,7 @@ function newGamePlus() {
   const settings = state.settings;
   state = defaultState();
   state.settings = settings;
-  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, lvBest: c.lvBest || {}, bot: c.bot !== false, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
+  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, lvBest: c.lvBest || {}, bot: c.bot !== false, botUntil: 0, adDay: c.adDay || '', adRerolls: c.adRerolls || 0, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
   startFile();
   renderAllCode();
   lastSideHtml = '';
@@ -485,6 +485,109 @@ function buy(id) {
   S().upgrades += bought;
 }
 
+/* ---------- 광고 (토스 미니앱 전용) ---------- */
+// 보상형 광고는 직접 눌러서 볼 때만, 전면 광고는 릴리즈, 이직처럼 흐름이 끊기는 순간에만
+const NOADS_KEY = 'codeIdle_noAds';
+const BREAK_AD_GAP = 180;
+const AD_REROLL_DAILY = 3;
+let offlineGain = 0;
+let adBusy = false;
+let lastBreakAd = -Infinity;
+let noAdsPriceText = '';
+function TBads() { const TB = window.TossBridge; return TB && TB.ads ? TB.ads : null; }
+function adsAvail() { const A = TBads(); try { return !!(A && A.supported()); } catch (e) { return false; } }
+function noAds() { try { return localStorage.getItem(NOADS_KEY) === '1'; } catch (e) { return false; } }
+function setNoAds(on) { try { if (on) localStorage.setItem(NOADS_KEY, '1'); else localStorage.removeItem(NOADS_KEY); } catch (e) {} lastSideHtml = ''; }
+function adCds() { if (!state.adCd || typeof state.adCd !== 'object') state.adCd = {}; return state.adCd; }
+function adCdLeft(id) { return Math.max(0, (adCds()[id] || 0) - S().playTime); }
+function todayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function adRerollsLeft() { const c = state.career; if (c.adDay !== todayKey()) { c.adDay = todayKey(); c.adRerolls = 0; } return AD_REROLL_DAILY - c.adRerolls; }
+const AD_REWARDS = [
+  { id: 'bot', name: '자동 구매 봇 30분', desc: '이전에 찍어 본 레벨까지 업그레이드를 대신 삽니다',
+    lock: () => botUnlocked() ? '' : TITLES[BOT_LEVEL] + '부터', wait: () => botLeft() > 30 * 60 ? botLeft() - 30 * 60 : 0,
+    give: () => { const c = state.career; c.botUntil = S().playTime + botLeft() + 30 * 60; c.bot = true; toast('자동 구매 봇 작동! 남은 시간 ' + Math.ceil(botLeft() / 60) + '분'); } },
+  { id: 'night', name: '야근 수당', desc: '10분 동안 수입 2배',
+    lock: () => '', wait: () => Math.max(buffLeft('야근 수당'), adCdLeft('night')),
+    give: () => { addBuff('income', 2, 600, '야근 수당'); adCds().night = S().playTime + 600; toast('야근 수당! 10분 동안 수입 2배'); } },
+  { id: 'offline', name: '오프라인 보상 2배', desc: () => '자리 비운 동안 번 ' + won(offlineGain) + '을 한 번 더',
+    lock: () => offlineGain > 0 ? '' : '접속할 때 받은 보상이 있어야 함', wait: () => 0,
+    give: () => { addValue(offlineGain); toast('오프라인 보상 +' + won(offlineGain)); offlineGain = 0; } },
+  { id: 'reroll', name: '기술 스택 다시 뽑기 +1', desc: () => noAds() ? '횟수 제한 없음' : '오늘 ' + adRerollsLeft() + '번 남음',
+    lock: () => adRerollsLeft() > 0 ? '' : '내일 다시', wait: () => 0,
+    give: () => { state.aug.rerolls++; if (!noAds()) state.career.adRerolls++; toast('다시 뽑기 +1 (남은 횟수 ' + state.aug.rerolls + '회)'); } },
+  { id: 'hotfix', name: '긴급 핫픽스', desc: '지금 있는 버그를 전부 고칩니다',
+    lock: () => state.bugs.length ? '' : '버그가 없음', wait: () => adCdLeft('hotfix'),
+    give: () => { const n = state.bugs.length; state.bugs.slice().forEach(b => fixBug(b, true)); adCds().hotfix = S().playTime + 300; toast('긴급 핫픽스! 버그 ' + n + '개 수정'); } },
+];
+// 광고 제거를 샀으면 쿨타임, 하루 횟수 제한 없이 무제한 (봇 해금 직급, 오프라인 보상, 버그 유무 같은 조건만 확인)
+const AD_HARD_LOCK = { bot: true, offline: true, hotfix: true };
+function adLock(r) { return noAds() && !AD_HARD_LOCK[r.id] ? '' : r.lock(); }
+function adWait(r) { return noAds() ? 0 : r.wait(); }
+function claimAdReward(id) {
+  const r = AD_REWARDS.find(x => x.id === id);
+  if (!r || adBusy || adLock(r) || adWait(r) > 0) return;
+  if (noAds()) { r.give(); track('ad_reward', { id, free: 1 }); lastSideHtml = ''; return; }
+  const A = TBads();
+  if (!A) return;
+  adBusy = true;
+  A.show('rewarded').then(res => {
+    adBusy = false;
+    if (res.rewarded) { r.give(); track('ad_reward', { id }); }
+    else if (!res.shown) toast('광고를 불러오는 중이에요. 잠시 뒤에 다시 눌러 주세요');
+    else toast('광고를 끝까지 봐야 보상을 받아요');
+    lastSideHtml = '';
+  });
+}
+// 릴리즈, 이직 직후에만 전면 광고. 첫 릴리즈는 광고 없이, 3분에 한 번까지
+function breakAd() {
+  if (!adsAvail() || noAds() || adBusy || S().releases < 2 || S().playTime - lastBreakAd < BREAK_AD_GAP) return;
+  const A = TBads();
+  if (!A.ready('interstitial')) return;
+  lastBreakAd = S().playTime;
+  adBusy = true;
+  A.show('interstitial').then(() => { adBusy = false; });
+}
+function buyNoAdsFlow() {
+  const TB = window.TossBridge;
+  if (!TB || !TB.iap || noAds()) return;
+  TB.iap.buy().then(ok => { if (ok) track('noads_buy'); });
+}
+function restoreNoAdsFlow(manual) {
+  const TB = window.TossBridge;
+  if (!TB || !TB.iap) return;
+  TB.iap.restore().then(owned => {
+    if (owned === true) setNoAds(true);
+    else if (owned === false && noAds()) setNoAds(false);
+    if (manual) toast(owned === true ? '광고 제거가 적용되어 있어요' : owned === false ? '구매 기록이 없어요' : '구매 기록을 확인하지 못했어요. 잠시 뒤에 다시 시도해 주세요');
+  });
+}
+function adPanel() {
+  if (!adsAvail() && !noAds()) return '';
+  let h = '<div class="sec-title">보너스 보상 <span class="sub">' + (noAds() ? '광고 제거: 바로 받기' : '광고를 보고 받기') + '</span></div>';
+  for (const r of AD_REWARDS) {
+    if (noAds() && r.id === 'bot') continue;
+    const lock = adLock(r), wait = adWait(r);
+    const desc = typeof r.desc === 'function' ? r.desc() : r.desc;
+    let btn;
+    if (lock) btn = '<button class="btn off">' + lock + '</button>';
+    else if (wait > 0) btn = '<button class="btn off">' + (wait >= 60 ? Math.ceil(wait / 60) + '분' : fmtSec(wait)) + ' 뒤</button>';
+    else btn = '<button class="btn" data-act="adr:' + r.id + '">' + (noAds() ? '받기' : '광고 보기') + '</button>';
+    const extra = r.id === 'bot' && botLeft() > 0 ? '<br>작동 중, 남은 시간 ' + Math.ceil(botLeft() / 60) + '분' : '';
+    h += '<div class="row"><div style="flex:1"><div class="row-name">' + r.name + '</div><div class="row-desc">' + desc + extra + '</div></div>' + btn + '</div>';
+  }
+  const TB = window.TossBridge;
+  if (TB && TB.iap && TB.iap.supported()) {
+    if (noAds()) h += '<div class="note">광고 제거를 구매했어요. 고마워요!</div>';
+    else h += '<div class="row"><div style="flex:1"><div class="row-name">광고 제거' + (noAdsPriceText ? ' ' + escHtml(noAdsPriceText) : '') + '</div><div class="row-desc">릴리즈, 이직 때 나오는 광고가 사라지고, 위 보상을 광고 없이 횟수 제한 없이 받아요. 자동 구매 봇도 항상 켜져요</div></div><button class="btn" data-act="noads">구매</button></div>';
+    h += '<div class="set-row"><button class="btn gray" data-act="restore">구매 복원</button></div>';
+  }
+  return h + '<div class="divider"></div>';
+}
+if (window.TossBridge && window.TossBridge.iap) {
+  window.TossBridge.iap.onGrant(() => { setNoAds(true); toast('광고 제거가 적용됐어요. 고마워요!'); });
+  setTimeout(() => { restoreNoAdsFlow(false); window.TossBridge.iap.price().then(p => { noAdsPriceText = p; lastSideHtml = ''; }); }, 2000);
+}
+
 /* ---------- 자동 구매 봇 ---------- */
 // 커리어 전체에서 업그레이드별로 찍어 본 최고 레벨
 function lvBestMap() {
@@ -493,10 +596,13 @@ function lvBestMap() {
   return c.lvBest;
 }
 function botUnlocked() { const c = state.career; return c.level >= BOT_LEVEL || !!c.route; }
-function botOn() { return botUnlocked() && state.career.bot !== false; }
+// 토스에서는 광고 1회에 30분 작동 (광고 제거를 샀으면 항상). 광고가 없는 웹, MS 스토어는 그대로 무료
+function botAdGated() { return adsAvail() && !noAds(); }
+function botLeft() { return Math.max(0, (state.career.botUntil || 0) - S().playTime); }
+function botOn() { return botUnlocked() && state.career.bot !== false && (!botAdGated() || botLeft() > 0); }
 // 이미 지나온 레벨(이전 판에서 찍어 본 레벨)까지만, 싼 것부터 대신 구매. 새 레벨은 직접 사야 함
 function botTick() {
-  if (botUnlocked() && !(state.career.tracked || []).includes('bot_unlock')) { trackOnce('bot_unlock'); toast('자동 구매 봇 해금! 이전에 찍어 본 레벨까지 업그레이드를 대신 삽니다 (업그레이드 탭에서 켜고 끄기)'); }
+  if (botUnlocked() && !(state.career.tracked || []).includes('bot_unlock')) { trackOnce('bot_unlock'); toast('자동 구매 봇 해금! 이전에 찍어 본 레벨까지 업그레이드를 대신 삽니다' + (botAdGated() ? ' (광고 1번에 30분 작동)' : ' (업그레이드 탭에서 켜고 끄기)')); }
   if (!botOn() || hasBuff('freeze')) return;
   const best = lvBestMap();
   let left = BOT_BUYS_PER_SEC;
@@ -1100,6 +1206,7 @@ function release() {
   state.quests.nextOfferAt = state.time + 3;
   S().releases++;
   save();
+  breakAd();
   toast('v' + v + '.0 릴리즈 완료! 배수 x' + fmt(g) + '. 코드와 파일은 그대로, 가치와 업그레이드는 처음부터');
 }
 
@@ -1132,7 +1239,7 @@ function jobChange(carry) {
   if (carry) state.aug.owned = [carry];
   state.aug.pending = 1;
   state.aug.guarantee = true;
-  askCompany('job', () => openModal({ title: TITLES[c.level] + '(으)로 이직 성공!', desc: companyName() + '에 ' + TITLES[c.level] + '(으)로 입사했습니다. 경력 포인트 +' + gain + '. 커리어 탭에서 스킬을 배우세요.<br>v1.0부터 다시 시작하고, 직급 보너스로 수입 x' + careerMult().toFixed(1) + '가 적용됩니다.', choices: [{ label: '출근하기' }] }));
+  askCompany('job', () => breakAd() || openModal({ title: TITLES[c.level] + '(으)로 이직 성공!', desc: companyName() + '에 ' + TITLES[c.level] + '(으)로 입사했습니다. 경력 포인트 +' + gain + '. 커리어 탭에서 스킬을 배우세요.<br>v1.0부터 다시 시작하고, 직급 보너스로 수입 x' + careerMult().toFixed(1) + '가 적용됩니다.', choices: [{ label: '출근하기' }] }));
 }
 
 // 사내 승진: 아무것도 초기화되지 않는 대신 경력 포인트가 적고 조건이 더 까다로움
@@ -1781,7 +1888,8 @@ function q(id) { return id ? '<span class="q" data-gloss="' + id + '" title="백
 function sideUpg() {
   const freeze = hasBuff('freeze');
   let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button>' +
-    (botUnlocked() ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') + '</div>';
+    (botUnlocked() && (!botAdGated() || botLeft() > 0) ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') +
+    (botUnlocked() && botAdGated() ? ' <button class="btn" data-act="adr:bot"' + (adWait(AD_REWARDS[0]) > 0 ? ' disabled' : '') + '>' + (botLeft() > 0 ? '봇 ' + Math.ceil(botLeft() / 60) + '분 남음, 광고로 +30분' : '광고 보고 봇 30분 켜기') + '</button>' : '') + '</div>';
   if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요</div>';
   else if (!botUnlocked()) h += '<div class="note">' + TITLES[BOT_LEVEL] + '가 되면 자동 구매 봇이 해금됩니다</div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';
@@ -1871,7 +1979,7 @@ function sideTeam() {
 }
 
 function sideShop() {
-  let h = '<div class="sec-title">상점 <span class="sub">한 번 쓰고 사라지는 아이템</span></div><div class="note">가격은 지금 수입에 맞춰 바뀝니다. 쓰고 나면 재사용 대기 시간이 있어요.</div>';
+  let h = adPanel() + '<div class="sec-title">상점 <span class="sub">한 번 쓰고 사라지는 아이템</span></div><div class="note">가격은 지금 수입에 맞춰 바뀝니다. 쓰고 나면 재사용 대기 시간이 있어요.</div>';
   for (const it of ITEMS) {
     const p = itemPrice(it);
     const cd = it.stack ? 0 : itemCdLeft(it.id);
@@ -2320,6 +2428,7 @@ function load() {
     if (sec > 10 && !isCeo()) {
       const gain = rate() * sec * offlineEff();
       addValue(gain);
+      offlineGain = gain;
       setTimeout(() => toast('자리 비운 동안 PR ' + Math.max(1, Math.floor(sec / 60)) + '개 머지됨 +' + won(gain) + ' (오프라인 효율 ' + pct(offlineEff()) + ')'), 300);
     }
     return true;
@@ -2586,7 +2695,10 @@ function doAction(act) {
   const [a, arg] = act.split(':');
   if (a === 'buy') buy(arg);
   else if (a === 'mode') buyMax = !buyMax;
-  else if (a === 'bot') state.career.bot = !botOn();
+  else if (a === 'bot') state.career.bot = state.career.bot === false;
+  else if (a.startsWith('adr:')) claimAdReward(a.slice(4));
+  else if (a === 'noads') buyNoAdsFlow();
+  else if (a === 'restore') restoreNoAdsFlow(true);
   else if (a === 'release') release();
   else if (a === 'accept') acceptQuest(+arg);
   else if (a === 'rush') rushQuest(+arg);

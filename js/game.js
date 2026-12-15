@@ -512,16 +512,20 @@ const AD_REWARDS = [
   { id: 'offline', name: '오프라인 보상 2배', desc: () => '자리 비운 동안 번 ' + won(offlineGain) + '을 한 번 더',
     lock: () => offlineGain > 0 ? '' : '접속할 때 받은 보상이 있어야 함', wait: () => 0,
     give: () => { addValue(offlineGain); toast('오프라인 보상 +' + won(offlineGain)); offlineGain = 0; } },
-  { id: 'reroll', name: '기술 스택 다시 뽑기 +1', desc: () => '오늘 ' + adRerollsLeft() + '번 남음',
+  { id: 'reroll', name: '기술 스택 다시 뽑기 +1', desc: () => noAds() ? '횟수 제한 없음' : '오늘 ' + adRerollsLeft() + '번 남음',
     lock: () => adRerollsLeft() > 0 ? '' : '내일 다시', wait: () => 0,
-    give: () => { state.aug.rerolls++; state.career.adRerolls++; toast('다시 뽑기 +1 (남은 횟수 ' + state.aug.rerolls + '회)'); } },
+    give: () => { state.aug.rerolls++; if (!noAds()) state.career.adRerolls++; toast('다시 뽑기 +1 (남은 횟수 ' + state.aug.rerolls + '회)'); } },
   { id: 'hotfix', name: '긴급 핫픽스', desc: '지금 있는 버그를 전부 고칩니다',
     lock: () => state.bugs.length ? '' : '버그가 없음', wait: () => adCdLeft('hotfix'),
     give: () => { const n = state.bugs.length; state.bugs.slice().forEach(b => fixBug(b, true)); adCds().hotfix = S().playTime + 300; toast('긴급 핫픽스! 버그 ' + n + '개 수정'); } },
 ];
+// 광고 제거를 샀으면 쿨타임, 하루 횟수 제한 없이 무제한 (봇 해금 직급, 오프라인 보상, 버그 유무 같은 조건만 확인)
+const AD_HARD_LOCK = { bot: true, offline: true, hotfix: true };
+function adLock(r) { return noAds() && !AD_HARD_LOCK[r.id] ? '' : r.lock(); }
+function adWait(r) { return noAds() ? 0 : r.wait(); }
 function claimAdReward(id) {
   const r = AD_REWARDS.find(x => x.id === id);
-  if (!r || adBusy || r.lock() || r.wait() > 0) return;
+  if (!r || adBusy || adLock(r) || adWait(r) > 0) return;
   if (noAds()) { r.give(); track('ad_reward', { id, free: 1 }); lastSideHtml = ''; return; }
   const A = TBads();
   if (!A) return;
@@ -561,7 +565,8 @@ function adPanel() {
   if (!adsAvail() && !noAds()) return '';
   let h = '<div class="sec-title">보너스 보상 <span class="sub">' + (noAds() ? '광고 제거: 바로 받기' : '광고를 보고 받기') + '</span></div>';
   for (const r of AD_REWARDS) {
-    const lock = r.lock(), wait = r.wait();
+    if (noAds() && r.id === 'bot') continue;
+    const lock = adLock(r), wait = adWait(r);
     const desc = typeof r.desc === 'function' ? r.desc() : r.desc;
     let btn;
     if (lock) btn = '<button class="btn off">' + lock + '</button>';
@@ -573,7 +578,7 @@ function adPanel() {
   const TB = window.TossBridge;
   if (TB && TB.iap && TB.iap.supported()) {
     if (noAds()) h += '<div class="note">광고 제거를 구매했어요. 고마워요!</div>';
-    else h += '<div class="row"><div style="flex:1"><div class="row-name">광고 제거' + (noAdsPriceText ? ' ' + escHtml(noAdsPriceText) : '') + '</div><div class="row-desc">릴리즈, 이직 때 나오는 광고가 사라지고, 위 보상을 광고 없이 바로 받아요. 자동 구매 봇도 항상 켜져요</div></div><button class="btn" data-act="noads">구매</button></div>';
+    else h += '<div class="row"><div style="flex:1"><div class="row-name">광고 제거' + (noAdsPriceText ? ' ' + escHtml(noAdsPriceText) : '') + '</div><div class="row-desc">릴리즈, 이직 때 나오는 광고가 사라지고, 위 보상을 광고 없이 횟수 제한 없이 받아요. 자동 구매 봇도 항상 켜져요</div></div><button class="btn" data-act="noads">구매</button></div>';
     h += '<div class="set-row"><button class="btn gray" data-act="restore">구매 복원</button></div>';
   }
   return h + '<div class="divider"></div>';
@@ -1884,7 +1889,7 @@ function sideUpg() {
   const freeze = hasBuff('freeze');
   let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button>' +
     (botUnlocked() && (!botAdGated() || botLeft() > 0) ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') +
-    (botUnlocked() && botAdGated() ? ' <button class="btn" data-act="adr:bot"' + (AD_REWARDS[0].wait() > 0 ? ' disabled' : '') + '>' + (botLeft() > 0 ? '봇 ' + Math.ceil(botLeft() / 60) + '분 남음, 광고로 +30분' : '광고 보고 봇 30분 켜기') + '</button>' : '') + '</div>';
+    (botUnlocked() && botAdGated() ? ' <button class="btn" data-act="adr:bot"' + (adWait(AD_REWARDS[0]) > 0 ? ' disabled' : '') + '>' + (botLeft() > 0 ? '봇 ' + Math.ceil(botLeft() / 60) + '분 남음, 광고로 +30분' : '광고 보고 봇 30분 켜기') + '</button>' : '') + '</div>';
   if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요</div>';
   else if (!botUnlocked()) h += '<div class="note">' + TITLES[BOT_LEVEL] + '가 되면 자동 구매 봇이 해금됩니다</div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';

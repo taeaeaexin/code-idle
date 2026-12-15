@@ -20,6 +20,17 @@ const MAX_BUGS = 5;
 const OFFER_SLOTS = 3;
 const BANKRUPT_SEC = 45;
 const ARCHIVE_MAX = 12;
+// 후반 밸런스: 최고 가치 10억까지는 기존 릴리즈 공식 그대로, 그 뒤로는 배수가 천천히 오름
+const REL_PIVOT = 1e9;
+const REL_EXP = 0.3;
+const REL_LATE_EXP = 0.25;
+// 서비스 가치가 100조를 넘으면 수입 효율이 점점 줄어듦 (시장 포화). 릴리즈하면 풀림
+const SOFTCAP = 1e14;
+const SOFTCAP_EXP = 0.5;
+// 자동 구매 봇: 대리부터 해금, 이전에 찍어 본 레벨까지만 대신 구매
+const BOT_LEVEL = 2;
+const BOT_BUYS_PER_SEC = 40;
+const BALANCE_PATCH = 1;
 
 /* =========================================================
  * 상태
@@ -51,7 +62,7 @@ function freshCompany(career) {
 }
 function freshCareer() {
   return {
-    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, clearBase: 0, tracked: [], dailyDay: '',
+    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, lvBest: {}, bot: true, clearBase: 0, tracked: [], dailyDay: '',
     skills: { sql: 0, clean: 0, cicd: 0, nego: 0, lead: 0, typist: 0, network: 0 },
     stats: { keys: 0, linesTyped: 0, questsDone: 0, questsFailed: 0, bugsFixed: 0, refactors: 0, incidentsOk: 0, releases: 0, jobs: 0, playTime: 0, upgrades: 0, earned: 0, fridayOk: 0, nextGenDone: 0, bossDone: 0, challengeWords: 0, filesDone: 0, gradeS: 0, maxCombo: 0, founded: 0, bankrupts: 0, bestValue: 0 },
   };
@@ -59,7 +70,7 @@ function freshCareer() {
 function defaultState() {
   const c = freshCareer();
   const s = Object.assign(freshRun(), freshCompany(c), {
-    career: c, settings: { sound: 'off', theme: (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark' }, balanceVer: BALANCE_VER, time: 0, lastSave: Date.now(), buffs: [],
+    career: c, settings: { sound: 'off', theme: (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark' }, balanceVer: BALANCE_VER, balancePatch: BALANCE_PATCH, time: 0, lastSave: Date.now(), buffs: [],
     nextEventAt: 150, nextChallengeAt: 60, challenge: null, timers: { logFix: 0, gemFix: 0, market: 0 },
     inv: { glass: 0 }, itemCd: {},
   });
@@ -243,7 +254,7 @@ function newGamePlus() {
   const settings = state.settings;
   state = defaultState();
   state.settings = settings;
-  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
+  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, lvBest: c.lvBest || {}, bot: c.bot !== false, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
   startFile();
   renderAllCode();
   lastSideHtml = '';
@@ -286,9 +297,11 @@ function baseRate() {
   let r = codeIncome(L.code) * srvMult(L.srv) * augFx().income * augFx().all;
   r *= ngMult();
   r *= state.releaseMult * repMult() * Math.pow(1.5, SK().sql) * careerMult() * achMult() * fileMult() * gradeMult() * state.equity;
-  return r * Math.max(0.1, 1 - salaryRate());
+  return r * Math.max(0.1, 1 - salaryRate()) * softcapMult();
 }
 // 현재 초당 매출
+// 시장 포화: 이번 판 최고 가치가 SOFTCAP을 넘은 만큼 수입 효율이 제곱근으로 줄어듦
+function softcapMult() { return state.runBest > SOFTCAP ? Math.pow(SOFTCAP / state.runBest, SOFTCAP_EXP) : 1; }
 function rate() {
   let r = baseRate();
   const fx = augFx();
@@ -319,14 +332,18 @@ function comboMult() { return 1 + Math.min(combo, COMBO_MAX) / COMBO_MAX; }
 function comboWindow() { return 1300 * buffMult('combo') * augFx().combo; }
 function keyGainAt(keyLv) {
   const fx = augFx();
-  return (deskIncome(keyLv) * fx.all + baseRate() * KEY_GAIN_RATIO) * Math.pow(1.5, SK().typist) * fx.typing * (isNightNow() ? fx.nightTyping : 1);
+  return (deskIncome(keyLv) * fx.all * softcapMult() + baseRate() * KEY_GAIN_RATIO) * Math.pow(1.5, SK().typist) * fx.typing * (isNightNow() ? fx.nightTyping : 1);
 }
 function keyGain() {
   if (state.refactoring) return 0;
   return keyGainAt(state.lv.key) * buffMult('typing') * comboMult();
 }
 function cost(u) { return u.base * Math.pow(u.growth, state.lv[u.id]); }
-function releaseGain() { return state.runBest < RELEASE_MIN ? 0 : Math.pow(state.runBest / 1e5, 0.3); }
+function relGainOf(rb) {
+  if (rb <= REL_PIVOT) return Math.pow(rb / 1e5, REL_EXP);
+  return Math.pow(REL_PIVOT / 1e5, REL_EXP) * Math.pow(rb / REL_PIVOT, REL_LATE_EXP);
+}
+function releaseGain() { return state.runBest < RELEASE_MIN ? 0 : relGainOf(state.runBest); }
 function currentStage() {
   let s = 0;
   for (let i = 0; i < STAGES.length; i++) if (state.runBest >= STAGES[i].at) s = i;
@@ -437,11 +454,12 @@ function buy(id) {
   const u = UPGRADES.find(x => x.id === id);
   if (!u || u.hidden || state.runBest < u.unlock) return;
   if (hasBuff('freeze')) { toast('코드 프리징 기간에는 업그레이드를 살 수 없습니다'); return; }
+  const n = buyMax ? 1000 : 1;
   const L = curLang();
   const f = curFile();
   let bought = 0;
   let hidden = 0;
-  do {
+  while (bought < n) {
     const c = cost(u);
     if (!isFinite(c) || state.value < c) break;
     state.value -= c;
@@ -450,22 +468,62 @@ function buy(id) {
     const lines = L.gen[u.id](state.lv[u.id], f, state.stage);
     if (bought <= MAX_TYPED_PER_BUY) enqueue(lines, 'pending', u.id);
     else { hidden++; state.items.push({ cat: u.id, lines }); }
-  } while (buyMax && bought < 1000);
+  }
+  if (bought === 0) return;
+  const best = lvBestMap();
+  if (state.lv[u.id] > (best[u.id] || 0)) best[u.id] = state.lv[u.id];
   if (hidden > 0) enqueue([L.cm('... ' + u.name + ' ' + hidden + '건 더 추가')]);
-  if (bought > 0) {
-    trackOnce('first_upgrade', { id: u.id });
-    const before = tierIdx(u, state.lv[u.id] - bought), after = tierIdx(u, state.lv[u.id]);
-    if (after > before) {
-      const name = u.tiers[after];
-      enqueue([L.cm(u.name + ' 단계 상승: ' + name)]);
-      toast(u.name + ' 단계 상승! ' + name + (u.id === 'code' ? ' (자동 수입 x' + TIER_MULT + ')' : u.id === 'key' ? ' (타이핑 x' + TIER_MULT + ')' : ''));
-      // 개발 실력이 이 회사에서 처음 오른 단계면 기술 스택 선택
-      if (u.id === 'code' && after > state.aug.tierMax) { state.aug.pending += after - state.aug.tierMax; state.aug.tierMax = after; }
+  trackOnce('first_upgrade', { id: u.id });
+  const before = tierIdx(u, state.lv[u.id] - bought), after = tierIdx(u, state.lv[u.id]);
+  if (after > before) {
+    const name = u.tiers[after];
+    enqueue([L.cm(u.name + ' 단계 상승: ' + name)]);
+    toast(u.name + ' 단계 상승! ' + name + (u.id === 'code' ? ' (자동 수입 x' + TIER_MULT + ')' : u.id === 'key' ? ' (타이핑 x' + TIER_MULT + ')' : ''));
+    // 개발 실력이 이 회사에서 처음 오른 단계면 기술 스택 선택
+    if (u.id === 'code' && after > state.aug.tierMax) { state.aug.pending += after - state.aug.tierMax; state.aug.tierMax = after; }
+  }
+  S().upgrades += bought;
+}
+
+/* ---------- 자동 구매 봇 ---------- */
+// 커리어 전체에서 업그레이드별로 찍어 본 최고 레벨
+function lvBestMap() {
+  const c = state.career;
+  if (!c.lvBest || typeof c.lvBest !== 'object') c.lvBest = {};
+  return c.lvBest;
+}
+function botUnlocked() { const c = state.career; return c.level >= BOT_LEVEL || !!c.route; }
+function botOn() { return botUnlocked() && state.career.bot !== false; }
+// 이미 지나온 레벨(이전 판에서 찍어 본 레벨)까지만, 싼 것부터 대신 구매. 새 레벨은 직접 사야 함
+function botTick() {
+  if (botUnlocked() && !(state.career.tracked || []).includes('bot_unlock')) { trackOnce('bot_unlock'); toast('자동 구매 봇 해금! 이전에 찍어 본 레벨까지 업그레이드를 대신 삽니다 (업그레이드 탭에서 켜고 끄기)'); }
+  if (!botOn() || hasBuff('freeze')) return;
+  const best = lvBestMap();
+  let left = BOT_BUYS_PER_SEC;
+  const got = {};
+  while (left > 0) {
+    let pickU = null, pc = Infinity;
+    for (const u of UPGRADES) {
+      if (u.hidden || state.runBest < u.unlock || state.lv[u.id] >= (best[u.id] || 0)) continue;
+      const c = cost(u);
+      if (c <= state.value && c < pc) { pc = c; pickU = u; }
     }
+    if (!pickU) break;
+    state.value -= pc;
+    state.lv[pickU.id]++;
+    state.items.push({ cat: pickU.id, lines: curLang().gen[pickU.id](state.lv[pickU.id], curFile(), state.stage) });
+    got[pickU.id] = (got[pickU.id] || 0) + 1;
+    left--;
   }
-  if (bought > 0) {
-    S().upgrades += bought;
+  for (const id in got) {
+    const u = UPGRADES.find(x => x.id === id);
+    const n = got[id];
+    S().upgrades += n;
+    const before = tierIdx(u, state.lv[id] - n), after = tierIdx(u, state.lv[id]);
+    if (u.id === 'code' && after > state.aug.tierMax) { state.aug.pending += after - state.aug.tierMax; state.aug.tierMax = after; }
   }
+  const ids = Object.keys(got);
+  if (ids.length) enqueue([curLang().cm('자동 구매 봇: ' + ids.map(id => UPGRADES.find(x => x.id === id).name + ' Lv.' + state.lv[id]).join(', '))]);
 }
 
 /* =========================================================
@@ -1722,7 +1780,10 @@ function q(id) { return id ? '<span class="q" data-gloss="' + id + '" title="백
 
 function sideUpg() {
   const freeze = hasBuff('freeze');
-  let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button></div>';
+  let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button>' +
+    (botUnlocked() ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') + '</div>';
+  if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요</div>';
+  else if (!botUnlocked()) h += '<div class="note">' + TITLES[BOT_LEVEL] + '가 되면 자동 구매 봇이 해금됩니다</div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';
   h = augPanel() + h;
   const nudge = firstBuyReady();
@@ -1739,6 +1800,7 @@ function sideUpg() {
     h += '<div class="info">서비스 가치 <b>' + won(RELEASE_MIN) + '</b> 달성 시 릴리즈 가능<br>이번 판 최고: ' + won(state.runBest) + '</div><button class="big-btn" disabled>릴리즈 불가</button>';
   } else {
     const g = releaseGain();
+    if (softcapMult() < 1) h += '<div class="note" style="color:var(--bad)">시장 포화: 이번 판 가치가 ' + won(SOFTCAP) + '을 넘어 수입 효율 ' + (softcapMult() >= 0.01 ? 'x' + softcapMult().toFixed(2) : '1% 미만') + '. 릴리즈하면 풀립니다</div>';
     h += '<div class="info">현재 배수 x' + fmt(state.releaseMult) + ', 릴리즈 시 <b>x' + fmt(g) + '</b>' + (g >= state.releaseMult * 2 ? ' (지금이 좋은 타이밍)' : ' (2배 이상일 때 추천)') + '<br>가치, 업그레이드, 진행 중 의뢰가 초기화됩니다. 코드, 파일, 평판, 팀은 유지됩니다.</div>' +
       '<button class="big-btn" data-act="release"' + (canRelease() ? '' : ' disabled') + '>' + (canRelease() ? 'v' + state.version + '.0 릴리즈' : '더 키워야 이득') + '</button>';
   }
@@ -2198,7 +2260,8 @@ function mergeInto(def, src) {
   for (const k in def) {
     if (!(k in src)) continue;
     const d = def[k], v = src[k];
-    if (d && typeof d === 'object' && !Array.isArray(d) && v && typeof v === 'object' && !Array.isArray(v)) mergeInto(d, v);
+    // 빈 객체 기본값(업적, 본 기술 스택 같은 목록)은 저장된 값을 통째로 사용
+    if (d && typeof d === 'object' && !Array.isArray(d) && Object.keys(d).length && v && typeof v === 'object' && !Array.isArray(v)) mergeInto(d, v);
     else def[k] = v;
   }
   return def;
@@ -2221,6 +2284,19 @@ function sanitize() {
   state.market = clamp(num(state.market, 1), 0.1, 5);
   state.equity = clamp(num(state.equity, 1), 0.1, 1);
 }
+// 후반 밸런스 패치: 진행은 그대로 두고, 예전 공식으로 받은 릴리즈 배수만 새 공식 값으로 환산
+function migratePatch1() {
+  const m = state.releaseMult;
+  const rb = 1e5 * Math.pow(m, 1 / REL_EXP);
+  let nm = Math.min(m, relGainOf(rb));
+  // 이미 시장 포화 구간이면 바로 릴리즈해서 풀 수 있게 배수를 지금 최고 가치 기준보다 살짝 낮춤
+  if (state.runBest > SOFTCAP) nm = Math.min(nm, relGainOf(state.runBest) * 0.99);
+  state.releaseMult = Math.max(1, nm);
+  const best = lvBestMap();
+  for (const k in state.lv) best[k] = Math.max(best[k] || 0, state.lv[k]);
+  state.balancePatch = BALANCE_PATCH;
+  if (state.releaseMult < m) setTimeout(() => openModal({ title: '밸런스 패치 안내', desc: '후반 숫자가 너무 커지지 않도록 릴리즈 배수 공식을 바꿨습니다. 지금 배수가 x' + fmt(m) + '에서 x' + fmt(state.releaseMult) + '(으)로 조정됐어요.' + (state.runBest > SOFTCAP ? ' 서비스 가치가 ' + won(SOFTCAP) + '을 넘으면 수입 효율이 줄어드니 릴리즈로 풀어 주세요.' : '') + '<br>가치, 업그레이드, 직급, 평판, 업적 등 나머지 진행은 그대로입니다.', choices: [{ label: '확인' }] }), 300);
+}
 function load() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -2238,6 +2314,7 @@ function load() {
     }
     state.bugs = state.bugs.filter(n => state.bugInfo[n]);
     sanitize();
+    if ((parsed.balancePatch || 0) < BALANCE_PATCH) migratePatch1();
     if (!state.lines.length) startFile();
     const sec = Math.min((Date.now() - state.lastSave) / 1000, OFFLINE_CAP);
     if (sec > 10 && !isCeo()) {
@@ -2509,6 +2586,7 @@ function doAction(act) {
   const [a, arg] = act.split(':');
   if (a === 'buy') buy(arg);
   else if (a === 'mode') buyMax = !buyMax;
+  else if (a === 'bot') state.career.bot = !botOn();
   else if (a === 'release') release();
   else if (a === 'accept') acceptQuest(+arg);
   else if (a === 'rush') rushQuest(+arg);
@@ -2652,6 +2730,7 @@ function perSecond() {
     if (spawnBug()) showFloat('버그 발생!');
   }
   while (state.bugQueue > 0 && spawnBug()) state.bugQueue--;
+  botTick();
 
   const T = state.timers;
   if (augFx().autoFix && state.bugs.length) { T.logFix += 1; if (T.logFix >= augFx().autoFix) { T.logFix = 0; fixBug(state.bugs[0], true); } }

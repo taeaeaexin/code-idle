@@ -11,6 +11,8 @@ self.addEventListener('activate', e => {
 // 먼저 저장본으로 빠르게 보여주고, 뒤에서 새 파일을 받아 저장본을 바꿈
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  // 새 버전 확인 요청은 저장본을 쓰지 않고 항상 서버에서 받음
+  if (new URL(e.request.url).searchParams.has('fresh')) return;
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(e.request, { ignoreSearch: true });
     const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => hit);

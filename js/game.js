@@ -2858,5 +2858,47 @@ if (window.TossBridge) {
   setTimeout(() => { rt.classList.add('out'); setTimeout(() => rt.remove(), 400); }, 3000);
 }
 
+// 새 버전 알림: 웹에서 켜 둔 동안 게임 파일이 바뀌면 왼쪽 아래에 새로고침 안내를 띄움 (토스 미니앱은 앱 업데이트로 바뀌므로 제외)
+const UPDATE_FILES = ['index.html', 'js/game.js', 'js/data.js', 'css/style.css'];
+const UPDATE_CHECK_MS = 5 * 60 * 1000;
+let updateSig = null;
+async function filesSig(fresh) {
+  let h = 0, n = 0;
+  for (const f of UPDATE_FILES) {
+    const r = await fetch(f + (fresh ? '?fresh=' + Date.now() : ''), { cache: fresh ? 'no-store' : 'default' });
+    if (!r.ok) return null;
+    const t = await r.text();
+    for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    n += t.length;
+  }
+  return h + ':' + n;
+}
+function showUpdateBar() {
+  if ($('updateBar')) return;
+  const el = document.createElement('div');
+  el.id = 'updateBar';
+  el.className = 'update-bar';
+  el.innerHTML = '<span>새 버전이 있습니다</span><button class="btn">새로고침</button>';
+  el.querySelector('button').addEventListener('click', async () => {
+    save();
+    // 저장해 둔 옛 파일을 지워야 새로고침 때 새 파일을 받음
+    try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
+    location.reload();
+  });
+  document.body.appendChild(el);
+}
+async function checkUpdate() {
+  try {
+    if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+    const sig = await filesSig(true);
+    if (sig && updateSig && sig !== updateSig) showUpdateBar();
+  } catch (e) { /* 오프라인이면 다음에 다시 확인 */ }
+}
+if (!window.TossBridge && location.protocol.startsWith('http')) {
+  filesSig(false).then(sig => { updateSig = sig; }).catch(() => {});
+  setInterval(checkUpdate, UPDATE_CHECK_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+}
+
 // 앱(PWA)으로 설치해서 오프라인에서도 실행되게. 토스 미니앱 안에서는 쓰지 않음
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.TossBridge) navigator.serviceWorker.register('sw.js').catch(() => {});

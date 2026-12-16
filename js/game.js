@@ -599,6 +599,9 @@ function botUnlocked() { const c = state.career; return c.level >= BOT_LEVEL || 
 // 토스에서는 광고 1회에 30분 작동 (광고 제거를 샀으면 항상). 광고가 없는 웹, MS 스토어는 그대로 무료
 function botAdGated() { return adsAvail() && !noAds(); }
 function botLeft() { return Math.max(0, (state.career.botUntil || 0) - S().playTime); }
+// 대표 루트에서는 가치가 곧 운영자금이라 운영비 BOT_RESERVE_SEC초치는 남기고 삼 (안 그러면 벌자마자 다 써서 돈이 생겼다 사라지고 폐업 위험)
+const BOT_RESERVE_SEC = 60;
+function botReserve() { return isCeo() && !state.career.ipo ? burnRate() * BOT_RESERVE_SEC : 0; }
 function botOn() { return botUnlocked() && state.career.bot !== false && (!botAdGated() || botLeft() > 0); }
 // 이미 지나온 레벨(이전 판에서 찍어 본 레벨)까지만, 싼 것부터 대신 구매. 새 레벨은 직접 사야 함
 function botTick() {
@@ -609,10 +612,11 @@ function botTick() {
   const got = {};
   while (left > 0) {
     let pickU = null, pc = Infinity;
+    const avail = state.value - botReserve();
     for (const u of UPGRADES) {
       if (u.hidden || state.runBest < u.unlock || state.lv[u.id] >= (best[u.id] || 0)) continue;
       const c = cost(u);
-      if (c <= state.value && c < pc) { pc = c; pickU = u; }
+      if (c <= avail && c < pc) { pc = c; pickU = u; }
     }
     if (!pickU) break;
     state.value -= pc;
@@ -1890,7 +1894,7 @@ function sideUpg() {
   let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button>' +
     (botUnlocked() && (!botAdGated() || botLeft() > 0) ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') +
     (botUnlocked() && botAdGated() ? ' <button class="btn" data-act="adr:bot"' + (adWait(AD_REWARDS[0]) > 0 ? ' disabled' : '') + '>' + (botLeft() > 0 ? '봇 ' + Math.ceil(botLeft() / 60) + '분 남음, 광고로 +30분' : '광고 보고 봇 30분 켜기') + '</button>' : '') + '</div>';
-  if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요</div>';
+  if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요' + (botReserve() > 0 ? '<br>대표 루트에서는 운영비 ' + (BOT_RESERVE_SEC / 60) + '분치(' + won(botReserve()) + ')를 남기고 삽니다' : '') + '</div>';
   else if (!botUnlocked()) h += '<div class="note">' + TITLES[BOT_LEVEL] + '가 되면 자동 구매 봇이 해금됩니다</div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';
   h = augPanel() + h;

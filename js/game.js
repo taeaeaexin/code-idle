@@ -30,6 +30,10 @@ const SOFTCAP_EXP = 0.5;
 // 자동 구매 봇: 대리부터 해금, 이전에 찍어 본 레벨까지만 대신 구매
 const BOT_LEVEL = 2;
 const BOT_BUYS_PER_SEC = 40;
+// 봇 예산: 보유 금액 중 이 비율까지만 쓰고(버튼으로 조절), 가격이 보유 금액의 BOT_MAX_PRICE 이하인 것만 삼
+const BOT_PCTS = [10, 25, 50, 75, 100];
+const BOT_PCT_DEFAULT = 50;
+const BOT_MAX_PRICE = 0.1;
 const BALANCE_PATCH = 1;
 
 /* =========================================================
@@ -62,7 +66,7 @@ function freshCompany(career) {
 }
 function freshCareer() {
   return {
-    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, lvBest: {}, bot: true, botUntil: 0, adDay: '', adRerolls: 0, clearBase: 0, tracked: [], dailyDay: '',
+    name: '', gender: '', level: 0, points: 0, route: null, ipo: false, cto: false, ach: {}, ng: 0, augSeen: {}, lvBest: {}, bot: true, botPct: BOT_PCT_DEFAULT, botUntil: 0, adDay: '', adRerolls: 0, clearBase: 0, tracked: [], dailyDay: '',
     skills: { sql: 0, clean: 0, cicd: 0, nego: 0, lead: 0, typist: 0, network: 0 },
     stats: { keys: 0, linesTyped: 0, questsDone: 0, questsFailed: 0, bugsFixed: 0, refactors: 0, incidentsOk: 0, releases: 0, jobs: 0, playTime: 0, upgrades: 0, earned: 0, fridayOk: 0, nextGenDone: 0, bossDone: 0, challengeWords: 0, filesDone: 0, gradeS: 0, maxCombo: 0, founded: 0, bankrupts: 0, bestValue: 0 },
   };
@@ -254,7 +258,7 @@ function newGamePlus() {
   const settings = state.settings;
   state = defaultState();
   state.settings = settings;
-  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, lvBest: c.lvBest || {}, bot: c.bot !== false, botUntil: 0, adDay: c.adDay || '', adRerolls: c.adRerolls || 0, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
+  Object.assign(state.career, { name: c.name, ach: c.ach, stats: c.stats, ng, points: 2 * ng, augSeen: c.augSeen || {}, lvBest: c.lvBest || {}, bot: c.bot !== false, botPct: botPct(c), botUntil: 0, adDay: c.adDay || '', adRerolls: c.adRerolls || 0, clearBase: c.stats.playTime, tracked: c.tracked || [], dailyDay: c.dailyDay || '', gender: c.gender });
   startFile();
   renderAllCode();
   lastSideHtml = '';
@@ -601,6 +605,7 @@ function botAdGated() { return adsAvail() && !noAds(); }
 function botLeft() { return Math.max(0, (state.career.botUntil || 0) - S().playTime); }
 // 대표 루트에서는 가치가 곧 운영자금이라 운영비 BOT_RESERVE_SEC초치는 남기고 삼 (안 그러면 벌자마자 다 써서 돈이 생겼다 사라지고 폐업 위험)
 const BOT_RESERVE_SEC = 60;
+function botPct(c = state.career) { return BOT_PCTS.includes(c.botPct) ? c.botPct : BOT_PCT_DEFAULT; }
 function botReserve() { return isCeo() && !state.career.ipo ? burnRate() * BOT_RESERVE_SEC : 0; }
 function botOn() { return botUnlocked() && state.career.bot !== false && (!botAdGated() || botLeft() > 0); }
 // 이미 지나온 레벨(이전 판에서 찍어 본 레벨)까지만, 싼 것부터 대신 구매. 새 레벨은 직접 사야 함
@@ -609,10 +614,11 @@ function botTick() {
   if (!botOn() || hasBuff('freeze')) return;
   const best = lvBestMap();
   let left = BOT_BUYS_PER_SEC;
+  let budget = Math.max(0, state.value - botReserve()) * botPct() / 100;
   const got = {};
   while (left > 0) {
     let pickU = null, pc = Infinity;
-    const avail = state.value - botReserve();
+    const avail = Math.min(budget, state.value * BOT_MAX_PRICE);
     for (const u of UPGRADES) {
       if (u.hidden || state.runBest < u.unlock || state.lv[u.id] >= (best[u.id] || 0)) continue;
       const c = cost(u);
@@ -620,6 +626,7 @@ function botTick() {
     }
     if (!pickU) break;
     state.value -= pc;
+    budget -= pc;
     state.lv[pickU.id]++;
     state.items.push({ cat: pickU.id, lines: curLang().gen[pickU.id](state.lv[pickU.id], curFile(), state.stage) });
     got[pickU.id] = (got[pickU.id] || 0) + 1;
@@ -1892,9 +1899,9 @@ function q(id) { return id ? '<span class="q" data-gloss="' + id + '" title="백
 function sideUpg() {
   const freeze = hasBuff('freeze');
   let h = '<div class="sec-title">업그레이드 <button class="btn gray" data-act="mode">' + (buyMax ? '최대 구매' : '1개씩 구매') + '</button>' +
-    (botUnlocked() && (!botAdGated() || botLeft() > 0) ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button>' : '') +
+    (botUnlocked() && (!botAdGated() || botLeft() > 0) ? ' <button class="btn gray" data-act="bot">자동 구매 봇 ' + (botOn() ? '켜짐' : '꺼짐') + '</button> <button class="btn gray" data-act="botpct" title="누를 때마다 10, 25, 50, 75, 100%로 바뀝니다">봇 예산 ' + botPct() + '%</button>' : '') +
     (botUnlocked() && botAdGated() ? ' <button class="btn" data-act="adr:bot"' + (adWait(AD_REWARDS[0]) > 0 ? ' disabled' : '') + '>' + (botLeft() > 0 ? '봇 ' + Math.ceil(botLeft() / 60) + '분 남음, 광고로 +30분' : '광고 보고 봇 30분 켜기') + '</button>' : '') + '</div>';
-  if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요' + (botReserve() > 0 ? '<br>대표 루트에서는 운영비 ' + (BOT_RESERVE_SEC / 60) + '분치(' + won(botReserve()) + ')를 남기고 삽니다' : '') + '</div>';
+  if (botOn()) h += '<div class="note">봇은 이전에 찍어 본 레벨까지만 대신 삽니다. 그보다 높은 레벨은 직접 사세요<br>보유 금액의 ' + botPct() + '%까지만 쓰고, 가격이 보유 금액의 ' + (BOT_MAX_PRICE * 100) + '% 이하인 것만 삽니다' + (botReserve() > 0 ? '<br>대표 루트에서는 운영비 ' + (BOT_RESERVE_SEC / 60) + '분치(' + won(botReserve()) + ')를 남기고 삽니다' : '') + '</div>';
   else if (!botUnlocked()) h += '<div class="note">' + TITLES[BOT_LEVEL] + '가 되면 자동 구매 봇이 해금됩니다</div>';
   if (freeze) h += '<div class="note" style="color:var(--bad)">코드 프리징 중에는 살 수 없습니다</div>';
   h = augPanel() + h;
@@ -2700,6 +2707,7 @@ function doAction(act) {
   if (a === 'buy') buy(arg);
   else if (a === 'mode') buyMax = !buyMax;
   else if (a === 'bot') state.career.bot = state.career.bot === false;
+  else if (a === 'botpct') state.career.botPct = BOT_PCTS[(BOT_PCTS.indexOf(botPct()) + 1) % BOT_PCTS.length];
   else if (a.startsWith('adr:')) claimAdReward(a.slice(4));
   else if (a === 'noads') buyNoAdsFlow();
   else if (a === 'restore') restoreNoAdsFlow(true);

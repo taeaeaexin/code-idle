@@ -2371,9 +2371,25 @@ function explainLine(no) {
 /* =========================================================
  * 저장
  * ========================================================= */
+// 마지막으로 게임이 실제로 돌아간 시각. 탭이 백그라운드로 가면 루프가 멈추므로 저장 시각도 여기서 멈춰야 오프라인 보상이 계산됨
+let lastFrameMs = Date.now();
+// 세이브를 읽다 코드 오류가 나면 기존 세이브를 덮어쓰지 않도록 저장을 막음 (새로고침하거나 업데이트되면 다시 읽힘)
+let saveLocked = false;
 function save() {
-  state.lastSave = Date.now();
+  if (saveLocked) return;
+  state.lastSave = lastFrameMs;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* 저장 공간이 없으면 무시 */ }
+}
+// 자리 비운 시간 보상 (대표 루트는 시장, 운영비 때문에 없음). 일시 버프는 빼고 계산
+function awayReward(sec) {
+  sec = Math.min(sec, OFFLINE_CAP);
+  if (!(sec > 10) || isCeo()) return 0;
+  const gain = rate() / buffMult('income') * sec * offlineEff();
+  if (!(gain > 0)) return 0;
+  addValue(gain);
+  offlineGain = gain;
+  setTimeout(() => toast('자리 비운 동안 PR ' + Math.max(1, Math.floor(sec / 60)) + '개 머지됨 +' + won(gain) + ' (오프라인 효율 ' + pct(offlineEff()) + ')'), 300);
+  return gain;
 }
 function mergeInto(def, src) {
   for (const k in def) {
@@ -2435,15 +2451,17 @@ function load() {
     sanitize();
     if ((parsed.balancePatch || 0) < BALANCE_PATCH) migratePatch1();
     if (!state.lines.length) startFile();
-    const sec = Math.min((Date.now() - state.lastSave) / 1000, OFFLINE_CAP);
-    if (sec > 10 && !isCeo()) {
-      const gain = rate() * sec * offlineEff();
-      addValue(gain);
-      offlineGain = gain;
-      setTimeout(() => toast('자리 비운 동안 PR ' + Math.max(1, Math.floor(sec / 60)) + '개 머지됨 +' + won(gain) + ' (오프라인 효율 ' + pct(offlineEff()) + ')'), 300);
-    }
+    awayReward((Date.now() - state.lastSave) / 1000);
     return true;
   } catch (e) {
+    // 읽다 실패해도 기존 세이브는 지우지 않음: 백업을 남기고, 코드 문제라면 저장 자체를 막음
+    let raw = null, parsed = false;
+    try { raw = localStorage.getItem(SAVE_KEY); JSON.parse(raw); parsed = true; } catch (e2) {}
+    try { if (raw) localStorage.setItem(SAVE_KEY + '_bak', raw); } catch (e2) {}
+    if (raw && parsed) {
+      saveLocked = true;
+      setTimeout(() => toast('세이브를 불러오지 못했어요. 기존 기록은 그대로 두었으니 잠시 뒤 새로고침해 주세요'), 300);
+    }
     state = defaultState();
     startFile();
     return false;
@@ -2909,6 +2927,11 @@ function renderCombo(now) {
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 1);
   last = now;
+  // 탭이 백그라운드에 있었거나 기기가 잠들었다 돌아오면 그동안은 오프라인 보상으로 처리
+  const nowMs = Date.now();
+  const away = nowMs - lastFrameMs;
+  lastFrameMs = nowMs;
+  if (away > 10000 && awayReward(away / 1000) > 0) save();
   renderCombo(now);
   if (!modalSpec || !modalSpec.input) {
     state.time += dt;

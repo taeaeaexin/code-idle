@@ -404,3 +404,5 @@ html.in-toss .mnav { padding-bottom: max(var(--sab, 0px), env(safe-area-inset-bo
 
 /* 새 버전 알림 */
 .update-bar { position: fixed; left: 16px; bottom: 16px; z-index: 900; display: flex; align-items: center; gap: 10px; background: var(--panel); color: var(--strong); border: 1px solid var(--accent); border-radius: 6px; padding: 10px 12px; font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+/* 모바일에서는 하단 탭(코딩, 업그레이드, 의뢰) 버튼을 가리지 않도록 탭 바 위로 */
+@media (max-width: 700px) { .update-bar { bottom: calc(72px + env(safe-area-inset-bottom)); } }
